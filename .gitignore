@@ -1,0 +1,27 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+.venv/
+venv/
+*.egg-info/
+
+# Jupyter
+.ipynb_checkpoints/
+
+# ML / Data
+*.csv
+*.tsv
+*.npy
+*.npz
+*.pkl
+*.h5
+*.pt
+*.pth
+*.onnx
+data/
+datasets/
+
+# Misc
+.DS_Store
+*.log
