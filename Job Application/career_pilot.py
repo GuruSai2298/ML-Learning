@@ -9,7 +9,7 @@ from typing import List
 
 # --- API CONFIGURATION ---
 # IMPORTANT: Replace with your actual Gemini API Key
-API_KEY = "AIzaSyDN-eUD1dD3DnyM3sU54bqi2QlPSb0JvmE"
+API_KEY = ""
 client = genai.Client(api_key=API_KEY)
 model_name = "gemini-3.1-flash-lite"
 
