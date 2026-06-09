@@ -141,8 +141,8 @@ else:
 
 # CHaining comparison operators
 age = 22
-if 18 <= age < 65
-print("Eligible")
+if 18 <= age < 65:
+    print("Eligible")
 
 
 for number in range(3):
