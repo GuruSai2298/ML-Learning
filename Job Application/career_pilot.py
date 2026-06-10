@@ -7,11 +7,29 @@ import copy
 import unicodedata
 import os
 from pydantic import BaseModel
-from typing import List
+from typing import List, Optional
 
-# --- API CONFIGURATION ---
-# IMPORTANT: Replace with your actual Gemini API Key
-API_KEY = "AIzaSyDN-eUD1dD3DnyM3sU54bqi2QlPSb0JvmE"
+# ─────────────────────────────────────────────
+# CONFIGURATION
+# ─────────────────────────────────────────────
+# Option 1 – Streamlit Cloud: add to .streamlit/secrets.toml
+#   GEMINI_API_KEY = "your_key"
+# Option 2 – local dev: export GEMINI_API_KEY="your_key"
+
+def get_api_key():
+    if "GEMINI_API_KEY" in st.secrets:
+        return st.secrets["GEMINI_API_KEY"]
+    key = os.getenv("GEMINI_API_KEY", "")
+    if not key:
+        st.error(
+            "⚠️ No API key found. Set GEMINI_API_KEY in your environment "
+            "or .streamlit/secrets.toml"
+        )
+        st.stop()
+    return key
+
+# Initialize the client securely using your helper function
+API_KEY = get_api_key()
 client = genai.Client(api_key=API_KEY)
 
 MODEL_NAME = "gemini-3.1-flash-lite"
@@ -279,8 +297,7 @@ def pass1_analyze_jd(client, jd: str) -> Optional[JDAnalysis]:
         )
         return JDAnalysis(**json.loads(response.text))
     except Exception as e:
-        st.warning(
-            f"JD analysis pass failed: {e}. Proceeding with raw JD text.")
+        st.warning(f"JD analysis pass failed: {e}. Proceeding with raw JD text.")
         return None
 
 
@@ -349,10 +366,10 @@ def pass2_tailor_resume(client, base_data: dict, jd: str, jd_analysis: Optional[
         )
         tailored = json.loads(response.text)
         final = copy.deepcopy(base_data)
-        final["Summary"] = tailored["Summary"]
-        final["Skills"] = tailored["Skills"]
+        final["Summary"]    = tailored["Summary"]
+        final["Skills"]     = tailored["Skills"]
         final["Experience"] = tailored["Experience"]
-        final["_gaps"] = tailored.get("gaps", [])
+        final["_gaps"]      = tailored.get("gaps", [])
         return final
     except Exception as e:
         st.error(f"Resume tailoring failed: {e}")
@@ -405,7 +422,7 @@ def generate_pdf(data: dict, company_name: str) -> bytes:
     pdf.add_page()
     pdf.set_auto_page_break(auto=True, margin=15)
     FONT = "Times"
-    SZ = 11
+    SZ   = 11
 
     def section_header(title: str):
         pdf.ln(4)
@@ -437,7 +454,7 @@ def generate_pdf(data: dict, company_name: str) -> bytes:
     section_header("TECHNICAL SKILLS")
     for cat in data.get("Skills", []):
         # Support both dict keys from base data and AI-returned keys
-        label = sanitize(str(cat.get("label",  cat.get("Label",  ""))))
+        label  = sanitize(str(cat.get("label",  cat.get("Label",  ""))))
         skills = sanitize(str(cat.get("skills", cat.get("Skills", ""))))
         if label and skills:
             pdf.set_font(FONT, "B", SZ)
@@ -479,15 +496,12 @@ def generate_pdf(data: dict, company_name: str) -> bytes:
     for edu in data.get("Education", []):
         pdf.ln(2)
         pdf.set_font(FONT, "B", SZ)
-        pdf.multi_cell(0, 6, sanitize(
-            f"{edu.get('School', '')} — {edu.get('Location', '')}"))
+        pdf.multi_cell(0, 6, sanitize(f"{edu.get('School', '')} — {edu.get('Location', '')}"))
         pdf.set_font(FONT, "", SZ)
-        pdf.cell(0, 5, sanitize(
-            f"{edu.get('Degree', '')} | {edu.get('Dates', '')}"), ln=True)
+        pdf.cell(0, 5, sanitize(f"{edu.get('Degree', '')} | {edu.get('Dates', '')}"), ln=True)
         if edu.get("Coursework"):
             pdf.set_font(FONT, "I", SZ - 1)
-            pdf.multi_cell(0, 5, sanitize(
-                f"Relevant Courses: {edu.get('Coursework', '')}"))
+            pdf.multi_cell(0, 5, sanitize(f"Relevant Courses: {edu.get('Coursework', '')}"))
 
     # ── Certifications ──
     certs = data.get("Certifications", [])
@@ -497,12 +511,17 @@ def generate_pdf(data: dict, company_name: str) -> bytes:
         for cert in certs:
             pdf.multi_cell(0, 5, sanitize(f"- {cert}"))
 
-    return pdf.output(dest='S').encode('latin-1')
+    output = pdf.output()
+    # FPDF2 >= 2.5 returns bytearray; older versions return str.
+    # bytes(bytearray) works directly; bytes(str) requires an encoding arg.
+    if isinstance(output, (bytes, bytearray)):
+        return bytes(output)
+    return output.encode("latin-1")
+
 
 # ─────────────────────────────────────────────
 # ATS BADGE HELPER
 # ─────────────────────────────────────────────
-
 
 def ats_badge(score: int) -> str:
     if score >= 88:
@@ -531,8 +550,8 @@ def tool_resume_editor():
         if key not in st.session_state:
             st.session_state[key] = None
 
-    jd = st.text_area("Paste the Job Description:", height=220,
-                      placeholder="Paste the full JD text here...")
+    jd      = st.text_area("Paste the Job Description:", height=220,
+                            placeholder="Paste the full JD text here...")
     company = st.text_input("Company name (used for the filename):",
                             placeholder="e.g. Google, NTT DATA, TCS")
 
@@ -546,9 +565,9 @@ def tool_resume_editor():
 
         # Clear previous run
         st.session_state.resume_pdf_bytes = None
-        st.session_state.resume_ats = None
-        st.session_state.resume_gaps = None
-        st.session_state.resume_company = company
+        st.session_state.resume_ats       = None
+        st.session_state.resume_gaps      = None
+        st.session_state.resume_company   = company
 
         client = genai.Client(api_key=get_api_key())
 
@@ -557,15 +576,12 @@ def tool_resume_editor():
             jd_analysis = pass1_analyze_jd(client, jd)
             if jd_analysis:
                 st.write(f"**Role detected:** {jd_analysis.role_title}")
-                st.write(
-                    f"**Required skills found:** {len(jd_analysis.required_skills)}")
-                st.write(
-                    f"**Nice-to-haves found:** {len(jd_analysis.nice_to_have)}")
+                st.write(f"**Required skills found:** {len(jd_analysis.required_skills)}")
+                st.write(f"**Nice-to-haves found:** {len(jd_analysis.nice_to_have)}")
 
         # Pass 2 - Tailor Resume
         with st.status("Pass 2 of 3 - Augmenting resume...", expanded=False):
-            tailored = pass2_tailor_resume(
-                client, RESUME_DATA, jd, jd_analysis)
+            tailored = pass2_tailor_resume(client, RESUME_DATA, jd, jd_analysis)
             st.write("Resume augmented.")
 
         # Pass 3 - ATS Score
@@ -578,16 +594,16 @@ def tool_resume_editor():
         pdf_bytes = generate_pdf(tailored, company)
 
         st.session_state.resume_pdf_bytes = pdf_bytes
-        st.session_state.resume_ats = ats
-        st.session_state.resume_gaps = tailored.get("_gaps", [])
-        st.session_state.resume_company = company
+        st.session_state.resume_ats       = ats
+        st.session_state.resume_gaps      = tailored.get("_gaps", [])
+        st.session_state.resume_company   = company
 
     # Render results block - lives OUTSIDE the button block so it
     # re-renders on every rerun (including download-button clicks)
     # as long as session_state holds the data.
     if st.session_state.resume_pdf_bytes is not None:
-        ats = st.session_state.resume_ats
-        gaps = st.session_state.resume_gaps or []
+        ats     = st.session_state.resume_ats
+        gaps    = st.session_state.resume_gaps or []
         company_label = st.session_state.resume_company or "Company"
 
         st.divider()
@@ -636,12 +652,11 @@ def tool_resume_editor():
 # TOOL: COVER LETTER
 # ─────────────────────────────────────────────
 
-
 def tool_cover_letter():
     st.subheader("Cover Letter Generator")
-    jd = st.text_area("Paste the Job Description:", height=180)
+    jd      = st.text_area("Paste the Job Description:", height=180)
     company = st.text_input("Company name:")
-    role = st.text_input("Role title:")
+    role    = st.text_input("Role title:")
 
     if st.button("Generate Cover Letter", type="primary", use_container_width=True):
         if not jd.strip() or not company.strip():
@@ -687,18 +702,17 @@ def tool_cover_letter():
 
 def tool_email_generator():
     st.subheader("Professional Email Generator")
-    email_type = st.selectbox("Email type:", [
+    email_type     = st.selectbox("Email type:", [
         "Recruiter Cold Outreach",
         "Follow-up After Application",
         "Follow-up After Interview",
         "Networking Request"
     ])
-    recruiter_name = st.text_input(
-        "Recruiter / Contact name (optional):", placeholder="e.g. Sarah")
-    company = st.text_input("Company name:")
-    role = st.text_input("Role title:")
-    context = st.text_area("Any extra context (optional):", height=80,
-                           placeholder="e.g. Referred by John Smith, applied 2 weeks ago")
+    recruiter_name = st.text_input("Recruiter / Contact name (optional):", placeholder="e.g. Sarah")
+    company        = st.text_input("Company name:")
+    role           = st.text_input("Role title:")
+    context        = st.text_area("Any extra context (optional):", height=80,
+                                  placeholder="e.g. Referred by John Smith, applied 2 weeks ago")
 
     if st.button("Generate Email", type="primary", use_container_width=True):
         if not company.strip() or not role.strip():
@@ -723,9 +737,9 @@ def tool_email_generator():
                 config=types.GenerateContentConfig(temperature=0.4)
             )
 
-        lines = resp.text.strip().split("\n", 2)
+        lines   = resp.text.strip().split("\n", 2)
         subject = lines[0].replace("Subject:", "").strip() if lines else ""
-        body = "\n".join(lines[1:]).strip() if len(lines) > 1 else resp.text
+        body    = "\n".join(lines[1:]).strip() if len(lines) > 1 else resp.text
 
         st.text_input("Subject:", value=subject)
         st.text_area("Body:", value=body, height=220)
@@ -743,10 +757,9 @@ def tool_email_generator():
 
 def tool_ats_checker():
     st.subheader("ATS Checker")
-    st.caption(
-        "Paste any resume draft + JD to get an instant ATS score without generating a PDF.")
+    st.caption("Paste any resume draft + JD to get an instant ATS score without generating a PDF.")
     resume_text = st.text_area("Paste resume text:", height=200)
-    jd = st.text_area("Paste Job Description:", height=180)
+    jd          = st.text_area("Paste Job Description:", height=180)
 
     if st.button("Score Now", type="primary", use_container_width=True):
         if not resume_text.strip() or not jd.strip():
@@ -756,7 +769,7 @@ def tool_ats_checker():
         client = genai.Client(api_key=get_api_key())
         with st.spinner("Scoring..."):
             mock = {"Summary": resume_text, "Skills": [], "Experience": []}
-            ats = pass3_ats_score(client, mock, jd)
+            ats  = pass3_ats_score(client, mock, jd)
 
         if ats:
             st.markdown(f"### {ats_badge(ats.overall)}")
@@ -774,12 +787,10 @@ def tool_ats_checker():
             st.caption(ats.summary)
             if ats.top_strengths:
                 with st.expander("✅ Strengths"):
-                    for s in ats.top_strengths:
-                        st.write(f"• {s}")
+                    for s in ats.top_strengths: st.write(f"• {s}")
             if ats.top_gaps:
                 with st.expander("⚠️ Gaps"):
-                    for g in ats.top_gaps:
-                        st.write(f"• {g}")
+                    for g in ats.top_gaps: st.write(f"• {g}")
 
 
 # ─────────────────────────────────────────────
@@ -792,7 +803,6 @@ TOOLS = {
     "Email":       "📧 Email Generator",
     "ATS":         "📊 ATS Checker",
 }
-
 
 def main():
     st.set_page_config(
@@ -834,3 +844,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+
