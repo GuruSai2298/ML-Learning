@@ -7,31 +7,11 @@ import copy
 import unicodedata
 import os
 from pydantic import BaseModel
-from typing import List, Optional
+from typing import List
 
-# ─────────────────────────────────────────────
-# CONFIGURATION
-# ─────────────────────────────────────────────
-# Option 1 – Streamlit Cloud: add to .streamlit/secrets.toml
-#   GEMINI_API_KEY = "your_key"
-# Option 2 – local dev: export GEMINI_API_KEY="your_key"
-
-
-def get_api_key():
-    if "GEMINI_API_KEY" in st.secrets:
-        return st.secrets["GEMINI_API_KEY"]
-    key = os.getenv("GEMINI_API_KEY", "")
-    if not key:
-        st.error(
-            "⚠️ No API key found. Set GEMINI_API_KEY in your environment "
-            "or .streamlit/secrets.toml"
-        )
-        st.stop()
-    return key
-
-
-# Initialize the client securely using your helper function
-API_KEY = get_api_key()
+# --- API CONFIGURATION ---
+# IMPORTANT: Replace with your actual Gemini API Key
+API_KEY = "AIzaSyDN-eUD1dD3DnyM3sU54bqi2QlPSb0JvmE"
 client = genai.Client(api_key=API_KEY)
 
 MODEL_NAME = "gemini-3.1-flash-lite"
