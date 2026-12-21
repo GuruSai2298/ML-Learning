@@ -1,0 +1,69 @@
+name: VRR Daily Registration
+
+on:
+  # Central Time is UTC-6 in winter and UTC-5 in summer. The script proceeds
+  # only when the local America/Chicago time is in the 6 PM hour.
+  schedule:
+    - cron: "0 23 * * *"
+    - cron: "0 0 * * *"
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "Choose autofill test or one live submission"
+        required: true
+        default: dry_run
+        type: choice
+        options:
+          - dry_run
+          - submit_once
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vrr-daily-registration
+  cancel-in-progress: false
+
+jobs:
+  registration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install Playwright and Chromium
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install playwright
+          python -m playwright install --with-deps chromium
+
+      - name: Fill and submit visitor registration
+        env:
+          VRR_REGISTRATION_JSON: ${{ secrets.VRR_REGISTRATION_JSON }}
+        shell: bash
+        run: |
+          if [[ -z "$VRR_REGISTRATION_JSON" ]]; then
+            echo "Required repository secret VRR_REGISTRATION_JSON is not configured." >&2
+            exit 1
+          fi
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
+            if [[ "${{ inputs.mode }}" == "submit_once" ]]; then
+              python vrr_daily_registration.py
+            elif [[ "${{ inputs.mode }}" == "dry_run" ]]; then
+              python vrr_daily_registration.py --dry-run
+            else
+              echo "Unsupported manual mode." >&2
+              exit 1
+            fi
+          elif [[ "${{ github.event_name }}" == "schedule" ]]; then
+            python vrr_daily_registration.py --scheduled-run
+          else
+            echo "Unsupported workflow event." >&2
+            exit 1
+          fi
