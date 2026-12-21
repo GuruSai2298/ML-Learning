@@ -14,7 +14,7 @@ from playwright.sync_api import sync_playwright
 
 DATA_DIR = Path.home() / "AppData" / "Local" / "VRRRegistration"
 CONFIG_PATH = DATA_DIR / "vrr_registration.json"
-STATE_PATH = DATA_DIR / "browser_state"
+STATE_PATH = Path(os.getenv("RUNNER_TEMP", str(DATA_DIR))) / "browser_state"
 LOG_PATH = DATA_DIR / "registration.log"
 REGISTRATION_URL = "https://app.vrrparking.com/visitors"
 
@@ -51,7 +51,9 @@ def submit_registration(dry_run: bool = False, scheduled_run: bool = False) -> N
         print("Skipping scheduled run: current Central Time hour is not 6 PM.", flush=True)
         return
     details = load_config()
-    STATE_PATH.mkdir(exist_ok=True)
+    # GitHub-hosted runners start with an empty home directory, so create the
+    # whole parent tree before Playwright initializes its persistent profile.
+    STATE_PATH.mkdir(parents=True, exist_ok=True)
     with sync_playwright() as playwright:
         context = playwright.chromium.launch_persistent_context(
             user_data_dir=str(STATE_PATH),
