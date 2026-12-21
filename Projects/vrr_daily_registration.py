@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 from pathlib import Path
 from datetime import datetime
 from urllib.parse import urlsplit
@@ -91,53 +92,65 @@ def submit_registration(dry_run: bool = False, scheduled_run: bool = False) -> N
             submit_button.wait_for(state="visible", timeout=15000)
             if submit_button.is_disabled():
                 raise RuntimeError("The submit button is disabled; the form is incomplete.")
+
+            # This first button only validates the form and loads the parking
+            # agreement; the actual visitor record is posted by the next step.
+            submit_button.click()
+            agreement_title = page.get_by_text("Parking Pass Agreement", exact=True)
+            agreement_title.wait_for(state="visible", timeout=30000)
+
+            agreement_copy = page.locator("body").inner_text(timeout=10000)
+            if "I agree to the above Pass Expiration Date and Parking Rules" not in agreement_copy:
+                raise RuntimeError("VRR agreement checkbox text was not found; stopped before final submission.")
+
+            pay_button = page.get_by_role("button", name=re.compile(r"^\s*Pay\s+\$", re.IGNORECASE))
+            if pay_button.count() and pay_button.first.is_visible():
+                payment_label = redact_registration_data(pay_button.first.inner_text(), details)
+                if dry_run:
+                    log_result(f"Dry run reached VRR agreement. This pass requires payment ({payment_label}); no payment or permit was submitted.")
+                    return
+                raise RuntimeError(
+                    f"VRR requires payment ({payment_label}). The workflow stopped before payment; "
+                    "no payment or final permit submission was initiated."
+                )
+
+            final_submit = page.get_by_role("button", name=re.compile(r"^\s*Submit\s*$", re.IGNORECASE))
+            final_submit.wait_for(state="visible", timeout=15000)
             if dry_run:
-                log_result("Dry run passed: form was filled and ready; nothing was submitted.")
-                print("Dry run passed; no registration was submitted.", flush=True)
+                log_result("Dry run passed through the VRR agreement screen. No agreement was accepted and no permit was submitted.")
                 return
 
-            submit_responses: list[str] = []
+            # Explicitly authorized by the user. VRR renders a checkbox for
+            # the pass expiry and parking rules before enabling final Submit.
+            agreement_checkbox = page.locator('input[type="checkbox"]:visible').first
+            agreement_checkbox.check()
+            final_submit.wait_for(state="visible", timeout=10000)
+            if final_submit.is_disabled():
+                raise RuntimeError("The final VRR submit button remained disabled after agreement consent.")
 
-            def record_response(response) -> None:
-                parsed_url = urlsplit(response.url)
-                if parsed_url.hostname and parsed_url.hostname.endswith("vrrparking.com"):
-                    submit_responses.append(
-                        f"{response.request.method} {parsed_url.hostname}{parsed_url.path} -> HTTP {response.status}"
-                    )
+            visitor_api_response = None
+            with page.expect_response(
+                lambda response: (
+                    response.request.method.upper() == "POST"
+                    and urlsplit(response.url).path.rstrip("/").endswith("/v1/public/visitors")
+                ),
+                timeout=30000,
+            ) as response_info:
+                final_submit.click()
+            visitor_api_response = response_info.value
 
-            page.on("response", record_response)
-            submit_button.click()
-            page.wait_for_timeout(7000)
-            body_text = page.locator("body").inner_text(timeout=10000).lower()
-            safe_body = redact_registration_data(
-                page.locator("body").inner_text(timeout=10000), details
-            )
-            response_summary = "; ".join(submit_responses) or "No VRR response was observed after clicking Submit."
-            print(f"VRR submit responses: {response_summary}", flush=True)
-            print(f"Sanitized post-submit page text: {safe_body or '[empty]'}", flush=True)
-
-            success_markers = (
-                "successfully submitted", "request submitted", "thank you",
-                "registration successful", "submitted successfully",
-                "successfully registered", "request has been submitted",
-            )
-            rejection_markers = (
-                "error", "invalid", "unable to", "already registered",
-                "not allowed", "failed", "rejected",
-            )
-            if any(marker in body_text for marker in success_markers):
-                log_result("VRR displayed a submission confirmation. Check the visitor inbox and spam folder for any separate email.")
-            elif any(marker in body_text for marker in rejection_markers):
+            if not 200 <= visitor_api_response.status < 300:
                 raise RuntimeError(
-                    "VRR displayed an error or rejection after submission. "
-                    f"Review the sanitized page text and response lines above. Page: {safe_body}"
+                    f"VRR visitor API returned HTTP {visitor_api_response.status}; "
+                    "the registration was not confirmed. Check the VRR portal before retrying."
                 )
-            else:
-                raise RuntimeError(
-                    "The form was submitted, but VRR showed no recognized confirmation. "
-                    "This run is marked failed rather than claiming success; check the VRR portal before retrying. "
-                    f"Page: {safe_body}"
-                )
+
+            confirmation = page.locator("app-visitor-confirm-box")
+            confirmation.wait_for(state="visible", timeout=15000)
+            log_result(
+                f"VRR accepted the visitor registration (HTTP {visitor_api_response.status}) "
+                "and displayed its confirmation view. Check the visitor inbox and spam folder for any separate email."
+            )
         except (PlaywrightTimeoutError, RuntimeError, OSError) as exc:
             log_result(f"Registration failed before confirmed submission: {type(exc).__name__}: {exc}")
             raise
