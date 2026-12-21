@@ -139,18 +139,64 @@ def submit_registration(dry_run: bool = False, scheduled_run: bool = False) -> N
                 final_submit.click()
             visitor_api_response = response_info.value
 
+            try:
+                api_payload = visitor_api_response.json()
+            except Exception:
+                api_payload = None
+
             if not 200 <= visitor_api_response.status < 300:
                 raise RuntimeError(
                     f"VRR visitor API returned HTTP {visitor_api_response.status}; "
                     "the registration was not confirmed. Check the VRR portal before retrying."
                 )
 
-            confirmation = page.locator("app-visitor-confirm-box")
-            confirmation.wait_for(state="visible", timeout=15000)
-            log_result(
-                f"VRR accepted the visitor registration (HTTP {visitor_api_response.status}) "
-                "and displayed its confirmation view. Check the visitor inbox and spam folder for any separate email."
-            )
+            if isinstance(api_payload, dict) and api_payload.get("require_payment") is True:
+                payment_url = str(api_payload.get("payment_url") or "")
+                parsed_payment_url = urlsplit(payment_url)
+                safe_payment_target = (
+                    f"{parsed_payment_url.hostname}{parsed_payment_url.path}"
+                    if parsed_payment_url.hostname
+                    else "payment URL returned"
+                )
+                raise RuntimeError(
+                    "VRR returned a payment-required response after final submission "
+                    f"(HTTP {visitor_api_response.status}; {safe_payment_target}). "
+                    "No payment was initiated. Check the VRR portal before retrying."
+                )
+
+            response_data = api_payload.get("data") if isinstance(api_payload, dict) else None
+            if response_data:
+                # The public VRR client marks a registration successful when
+                # the POST response has truthy `data`; its confirmation UI can
+                # remain hidden in headless mode, so do not equate that UI
+                # quirk with a failed registration or trigger a duplicate.
+                confirmation = page.locator("app-visitor-confirm-box")
+                confirmation_visible = confirmation.is_visible()
+                log_result(
+                    f"VRR accepted the registration API request (HTTP {visitor_api_response.status}; "
+                    f"response data present; confirmation panel {'visible' if confirmation_visible else 'not visible'}). "
+                    "Do not retry automatically. Verify the permit in VRR; email delivery is separate."
+                )
+            else:
+                payload_keys = (
+                    ", ".join(sorted(str(key) for key in api_payload.keys()))
+                    if isinstance(api_payload, dict)
+                    else "non-JSON or non-object response"
+                )
+                response_message = ""
+                if isinstance(api_payload, dict):
+                    response_message = redact_registration_data(
+                        str(api_payload.get("message") or api_payload.get("error") or ""),
+                        details,
+                    )
+                current_url = urlsplit(page.url)
+                raise RuntimeError(
+                    "VRR returned HTTP "
+                    f"{visitor_api_response.status} but no registration data (response: {payload_keys}). "
+                    f"Message: {response_message or '[none]'}. Current page: "
+                    f"{current_url.hostname or '[unknown]'}{current_url.path}. "
+                    "The result is ambiguous; check the VRR portal before any retry to avoid a duplicate."
+                )
         except (PlaywrightTimeoutError, RuntimeError, OSError) as exc:
             log_result(f"Registration failed before confirmed submission: {type(exc).__name__}: {exc}")
             raise
