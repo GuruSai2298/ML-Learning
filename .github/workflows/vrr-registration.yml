@@ -4,8 +4,8 @@ on:
   # Central Time is UTC-6 in winter and UTC-5 in summer. The script proceeds
   # only when the local America/Chicago time is in the 6 PM hour.
   schedule:
-    - cron: "0 23 * * *"
-    - cron: "0 0 * * *"
+    - cron: "3 23 * * *"
+    - cron: "3 0 * * *"
   workflow_dispatch:
     inputs:
       mode:
@@ -54,15 +54,15 @@ jobs:
           fi
           if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
             if [[ "${{ inputs.mode }}" == "submit_once" ]]; then
-              python vrr_daily_registration.py
+              python Projects/vrr_daily_registration.py
             elif [[ "${{ inputs.mode }}" == "dry_run" ]]; then
-              python vrr_daily_registration.py --dry-run
+              python Projects/vrr_daily_registration.py --dry-run
             else
               echo "Unsupported manual mode." >&2
               exit 1
             fi
           elif [[ "${{ github.event_name }}" == "schedule" ]]; then
-            python vrr_daily_registration.py --scheduled-run
+            python Projects/vrr_daily_registration.py --scheduled-run
           else
             echo "Unsupported workflow event." >&2
             exit 1
