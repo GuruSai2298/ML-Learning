@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 from datetime import datetime
+from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
@@ -44,6 +45,16 @@ def log_result(message: str) -> None:
     timestamp = datetime.now().astimezone().isoformat(timespec="seconds")
     with LOG_PATH.open("a", encoding="utf-8") as log_file:
         log_file.write(f"{timestamp} {message}\n")
+
+
+def redact_registration_data(text: str, details: dict[str, str]) -> str:
+    """Remove submitted values before writing site text to public Actions logs."""
+    for value in sorted(details.values(), key=len, reverse=True):
+        if value:
+            text = text.replace(value, "[REDACTED]")
+            text = text.replace(value.lower(), "[REDACTED]")
+            text = text.replace(value.upper(), "[REDACTED]")
+    return " ".join(text.split())[:1200]
 
 
 def submit_registration(dry_run: bool = False, scheduled_run: bool = False) -> None:
@@ -84,15 +95,49 @@ def submit_registration(dry_run: bool = False, scheduled_run: bool = False) -> N
                 log_result("Dry run passed: form was filled and ready; nothing was submitted.")
                 print("Dry run passed; no registration was submitted.", flush=True)
                 return
+
+            submit_responses: list[str] = []
+
+            def record_response(response) -> None:
+                parsed_url = urlsplit(response.url)
+                if parsed_url.hostname and parsed_url.hostname.endswith("vrrparking.com"):
+                    submit_responses.append(
+                        f"{response.request.method} {parsed_url.hostname}{parsed_url.path} -> HTTP {response.status}"
+                    )
+
+            page.on("response", record_response)
             submit_button.click()
-            page.wait_for_timeout(5000)
+            page.wait_for_timeout(7000)
             body_text = page.locator("body").inner_text(timeout=10000).lower()
-            if any(marker in body_text for marker in ("successfully submitted", "request submitted", "thank you", "registration successful")):
-                log_result("Submission confirmed by the site.")
-            elif any(marker in body_text for marker in ("error", "invalid", "unable to", "already registered", "not allowed")):
-                log_result("VRR displayed a possible rejection or validation message. Review the workflow log and site response.")
+            safe_body = redact_registration_data(
+                page.locator("body").inner_text(timeout=10000), details
+            )
+            response_summary = "; ".join(submit_responses) or "No VRR response was observed after clicking Submit."
+            print(f"VRR submit responses: {response_summary}", flush=True)
+            print(f"Sanitized post-submit page text: {safe_body or '[empty]'}", flush=True)
+
+            success_markers = (
+                "successfully submitted", "request submitted", "thank you",
+                "registration successful", "submitted successfully",
+                "successfully registered", "request has been submitted",
+            )
+            rejection_markers = (
+                "error", "invalid", "unable to", "already registered",
+                "not allowed", "failed", "rejected",
+            )
+            if any(marker in body_text for marker in success_markers):
+                log_result("VRR displayed a submission confirmation. Check the visitor inbox and spam folder for any separate email.")
+            elif any(marker in body_text for marker in rejection_markers):
+                raise RuntimeError(
+                    "VRR displayed an error or rejection after submission. "
+                    f"Review the sanitized page text and response lines above. Page: {safe_body}"
+                )
             else:
-                log_result("Submit clicked, but site confirmation was unclear. Check VRR before retrying.")
+                raise RuntimeError(
+                    "The form was submitted, but VRR showed no recognized confirmation. "
+                    "This run is marked failed rather than claiming success; check the VRR portal before retrying. "
+                    f"Page: {safe_body}"
+                )
         except (PlaywrightTimeoutError, RuntimeError, OSError) as exc:
             log_result(f"Registration failed before confirmed submission: {type(exc).__name__}: {exc}")
             raise
