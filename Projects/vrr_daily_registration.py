@@ -59,9 +59,15 @@ def redact_registration_data(text: str, details: dict[str, str]) -> str:
 
 
 def submit_registration(dry_run: bool = False, scheduled_run: bool = False) -> None:
-    if scheduled_run and not dry_run and datetime.now(ZoneInfo("America/Chicago")).hour != 18:
-        print("Skipping scheduled run: current Central Time hour is not 6 PM.", flush=True)
-        return
+    if scheduled_run and not dry_run:
+        central_now = datetime.now(ZoneInfo("America/Chicago"))
+        if not 18 <= central_now.hour <= 23:
+            print(
+                f"Skipping scheduled run at {central_now:%Y-%m-%d %H:%M %Z}: "
+                "the 6 PM-to-midnight Central submission window is closed.",
+                flush=True,
+            )
+            return
     details = load_config()
     # GitHub-hosted runners start with an empty home directory, so create the
     # whole parent tree before Playwright initializes its persistent profile.
